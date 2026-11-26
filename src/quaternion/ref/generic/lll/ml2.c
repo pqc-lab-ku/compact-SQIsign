@@ -1,22 +1,7 @@
-/* ML2 — Modified L2 algorithm (NS09 Figure 9), generic d-rank input.
- *
- * Implements:
- *   - Algorithm \ref{alg:ML2}                (03Ideal.tex)
- *   - Algorithm \ref{alg:lazy-size-reduction} (91proof.tex)
- *
- * Model (paper Issue 13):
- *   - exact ibz_t for vectors b_i and integer Gram matrix G
- *   - 53-bit float (dpe_t) for Cholesky r, GSO mu, intermediate s
- *
- * Indexing: paper is 1-indexed, this file is 0-indexed.
- *   - paper b_1..b_d        ->  b[0..d-1]
- *   - paper r,mu             ->  r[i][j], mu[i][j] for j <= i, both 0-indexed
- *   - paper zeta in [0..d-1] ->  zeta in [0..d-1]  (same semantics: skip count)
- *   - paper kappa in [1..d]  ->  kappa in [0..d-1]
- *
- * delta_bar/eta_bar use repo defaults DELTABAR=0.995, ETABAR=0.505 (Schnorr-Euchner).
- * Paper uses 0.875/0.525; the repo defaults LLL-reduce a strict superset of bases
- * the paper does and converge faster.
+/* Section 4 ML2 (NS09 Figure 9).
+ * Vectors and the Gram matrix are exact; Cholesky and Babai decisions use
+ * a 53-bit significand with an independent exponent. A zero prefix accounts
+ * for dependent generators without changing the Z-span.
  */
 
 #include <quaternion.h>
@@ -28,12 +13,8 @@
 #include <stdatomic.h>
 #endif
 
-#ifndef ML2_MAX_D
-/* d=16 needed for paper Issue 11/12 spec-faithful quat_lideal_lideal_mul_reduced:
- * the bar(J_t)·I product yields 16 column generators that we LLL directly
- * (avoids hnf_mod_core's m^2 transient blow-up at 28-limb). */
+/* Two rank-four bases give 16 ordered product generators. */
 #define ML2_MAX_D 16
-#endif
 
 #define SYM_LOWER(M, i, j) ((i) >= (j) ? &(M)[i][j] : &(M)[j][i])
 
@@ -42,7 +23,7 @@
 typedef struct {
     int d;
     int zeta;
-    int aborted; /* 1 if main_loop hit oscillation/iter cap */
+    int failure;
     /* NULL selects the Euclidean fallback used by algebra-independent
      * span-only callers.  Compact quaternion algorithms always pass alg and
      * therefore use the reduced-norm form diag(1, 1, p, p). */
@@ -60,7 +41,7 @@ ml2_state_init(ml2_state_t *st, int d, const quat_alg_t *alg)
 {
     st->d = d;
     st->zeta = 0;
-    st->aborted = 0;
+    st->failure = 0;
     st->p = alg == NULL ? NULL : &alg->p;
     for (int i = 0; i < d; i++) {
         ibz_vec_4_init(&st->b[i]);
@@ -151,7 +132,7 @@ ml2_recompute_gram(ml2_state_t *st)
  * r[i][j] = <b_i, b_j*> ; mu[i][j] = r[i][j] / r[j][j]
  * s[k] = G[kappa][kappa] - sum_{j=zeta..k-1} mu[kappa][j]^2 * r[j][j]
  */
-static void
+static int
 ml2_cfa_kappa(ml2_state_t *st, int kappa)
 {
     dpe_t tmp;
@@ -164,6 +145,8 @@ ml2_cfa_kappa(ml2_state_t *st, int kappa)
             dpe_mul(tmp, st->r[kappa][k], st->mu[j][k]);
             dpe_sub(st->r[kappa][j], st->r[kappa][j], tmp);
         }
+        if (dpe_cmp_d(st->r[j][j], 0.0) <= 0)
+            return 0;
         dpe_div(st->mu[kappa][j], st->r[kappa][j], st->r[j][j]);
     }
 
@@ -177,122 +160,113 @@ ml2_cfa_kappa(ml2_state_t *st, int kappa)
     dpe_set(st->r[kappa][kappa], st->s[kappa]);
 
     dpe_clear(tmp);
+    return 1;
 }
 
-/* ========== LazySizeReduce (paper Algorithm 14) ==========
- * Repeatedly: CFA -> if all |mu[kappa][j]| <= eta_bar, return;
- * else for i = kappa-1 down to zeta: X_i = round(mu[kappa][i]); update mu;
- * then b[kappa] -= sum X_i * b[i] and update G; loop.
+/* C contains the Babai coefficients computed before any exact update.
+ * For every h evaluate t_h = sum_i C_i G[i,h] from the old Gram matrix.
+ * This gives G'[k,h] = G[k,h] - t_h and
+ * G'[k,k] = G[k,k] - 2*t_k + sum_i C_i*t_i.
  */
+static int
+ml2_apply_size_reduction(ml2_state_t *st, int kappa, const ibz_t *coefficients)
+{
+    const int z = st->zeta;
+    ibz_t products[ML2_MAX_D], diagonal, term;
+    for (int h = z; h < st->d; h++) {
+        ibz_set(&products[h], 0);
+        for (int i = z; i < kappa; i++) {
+            if (ibz_is_zero(&coefficients[i]))
+                continue;
+            if (!ibz_mul_checked(&term, &coefficients[i], SYM_LOWER(st->G, i, h)) ||
+                !ibz_add_checked(&products[h], &products[h], &term))
+                return 0;
+        }
+    }
+    if (!ibz_add_checked(&term, &products[kappa], &products[kappa]) ||
+        !ibz_sub_checked(&diagonal, &st->G[kappa][kappa], &term))
+        return 0;
+    for (int i = z; i < kappa; i++) {
+        if (ibz_is_zero(&coefficients[i]))
+            continue;
+        if (!ibz_mul_checked(&term, &coefficients[i], &products[i]) ||
+            !ibz_add_checked(&diagonal, &diagonal, &term))
+            return 0;
+    }
+
+    for (int c = 0; c < 4; c++) {
+        ibz_t correction;
+        ibz_set(&correction, 0);
+        for (int i = z; i < kappa; i++) {
+            if (ibz_is_zero(&coefficients[i]))
+                continue;
+            if (!ibz_mul_checked(&term, &coefficients[i], &st->b[i][c]) ||
+                !ibz_add_checked(&correction, &correction, &term))
+                return 0;
+        }
+        if (!ibz_sub_checked(&st->b[kappa][c], &st->b[kappa][c], &correction))
+            return 0;
+    }
+    for (int h = z; h < st->d; h++) {
+        ibz_t *cross = SYM_LOWER(st->G, kappa, h);
+        if (h != kappa && !ibz_sub_checked(cross, cross, &products[h]))
+            return 0;
+    }
+    ibz_copy(&st->G[kappa][kappa], &diagonal);
+    return 1;
+}
+
 static void
 ml2_lazy_size_reduce(ml2_state_t *st, int kappa)
 {
-    dpe_t tmp_f, X_f;
-    ibz_t X_z, tmp_z;
-    dpe_init(tmp_f);
-    dpe_init(X_f);
-    ibz_init(&X_z);
-    ibz_init(&tmp_z);
+    dpe_t tmp, rounded;
+    ibz_t coefficients[ML2_MAX_D];
+    const int z = st->zeta;
 
-    int z = st->zeta;
-
-    /* paper Algorithm LazySizeReduce: loop until max |mu_kappa,j| <= eta_bar.
-     * Paper guarantees size-monotonic convergence (Issue 13 author reply).
-     * Large cap to let paper's monotonic argument dominate, not artificial abort. */
     for (int iter = 0; iter < 65536; iter++) {
-        ml2_cfa_kappa(st, kappa);
+        if (!ml2_cfa_kappa(st, kappa))
+            break;
 
-        /* check if all |mu[kappa][j]| <= eta_bar */
         int need_reduce = 0;
         for (int j = z; j < kappa; j++) {
-            if (dpe_cmp_d(st->mu[kappa][j], ETABAR) > 0 ||
-                dpe_cmp_d(st->mu[kappa][j], -ETABAR) < 0) {
+            dpe_abs(tmp, st->mu[kappa][j]);
+            if (dpe_cmp(tmp, st->eta_bar) > 0) {
                 need_reduce = 1;
                 break;
             }
         }
         if (!need_reduce)
-            goto done;
+            return;
 
-        /* for i = kappa-1 down to z: X_i = round(mu[kappa][i]); update mu[kappa][j]
-         * for j < i; then b[kappa] -= X_i * b[i] and update G accordingly. */
         for (int i = kappa - 1; i >= z; i--) {
-            dpe_set(X_f, st->mu[kappa][i]);
-            dpe_round(X_f, X_f);
-            dpe_get_z(&X_z, X_f);
-            if (ibz_is_zero(&X_z))
-                continue;
-
-            /* mu[kappa][j] -= X_i * mu[i][j] for j = z..i-1 (Fp arithmetic) */
+            dpe_round(rounded, st->mu[kappa][i]);
+            if (!dpe_get_z(&coefficients[i], rounded)) {
+                st->failure = QUAT_ML2_ERR_PRECISION;
+                return;
+            }
             for (int j = z; j < i; j++) {
-                dpe_mul(tmp_f, X_f, st->mu[i][j]);
-                dpe_sub(st->mu[kappa][j], st->mu[kappa][j], tmp_f);
+                dpe_mul(tmp, rounded, st->mu[i][j]);
+                dpe_sub(st->mu[kappa][j], st->mu[kappa][j], tmp);
             }
-
-            /* b[kappa] -= X_i * b[i]  (exact integer vector update) */
-            for (int c = 0; c < 4; c++) {
-                ibz_mul(&tmp_z, &X_z, &st->b[i][c]);
-                ibz_sub(&st->b[kappa][c], &st->b[kappa][c], &tmp_z);
-            }
-
-            /* Update lower-triangular G accordingly:
-             *   <b_k - X*b_i, b_k - X*b_i> = <b_k,b_k> - 2X<b_k,b_i> + X^2<b_i,b_i>
-             * Do it in two halves so each entry is updated exactly once:
-             *   G[kappa][kappa] -= X * G[kappa][i]                 (first half)
-             *   G[kappa][j]     -= X * G[i][j]   for j = z..d-1    (cross terms)
-             * After the cross-term loop G[kappa][i] has changed too, and
-             *   G[kappa][kappa] -= X * G[kappa][i] (new value)     (second half)
-             * gives the full quadratic update.
-             */
-            ibz_mul(&tmp_z, &X_z, SYM_LOWER(st->G, kappa, i));
-            ibz_sub(&st->G[kappa][kappa], &st->G[kappa][kappa], &tmp_z);
-            for (int j = z; j < st->d; j++) {
-                if (j == kappa)
-                    continue;
-                ibz_mul(&tmp_z, &X_z, SYM_LOWER(st->G, i, j));
-                ibz_t *target = SYM_LOWER(st->G, kappa, j);
-                ibz_sub(target, target, &tmp_z);
-            }
-            ibz_mul(&tmp_z, &X_z, SYM_LOWER(st->G, kappa, i));
-            ibz_sub(&st->G[kappa][kappa], &st->G[kappa][kappa], &tmp_z);
+        }
+        if (!ml2_apply_size_reduction(st, kappa, coefficients)) {
+            st->failure = QUAT_ML2_ERR_PRECISION;
+            return;
         }
     }
-
-    /* The paper algorithm has no cap, but a fixed-precision implementation
-     * must not publish a partially size-reduced basis if its safeguard is
-     * reached.  Mark the attempt as failed so the wrapper can retry ML2 with
-     * another span-preserving generator order. */
-    st->aborted = 1;
-
-done:
-    dpe_clear(tmp_f);
-    dpe_clear(X_f);
-    ibz_finalize(&X_z);
-    ibz_finalize(&tmp_z);
+    st->failure = -1;
 }
 
-/* Insert b[from] right before b[to], 0 <= to <= from < d.
- * After: b'[to] = b[from], b'[to+1..from] = old b[to..from-1].
- * Rebuilds Gram matrix from scratch (caller-friendly; cost O(d^2) ibz_mul).
- */
 static void
-ml2_insert_before(ml2_state_t *st, int from, int to)
+ml2_swap_generators(ml2_state_t *st, int a, int b)
 {
-    if (from == to)
-        return;
-    /* rotate b */
-    ibz_vec_4_t tmp;
-    ibz_vec_4_init(&tmp);
     for (int c = 0; c < 4; c++)
-        ibz_copy(&tmp[c], &st->b[from][c]);
-    for (int i = from; i > to; i--)
-        for (int c = 0; c < 4; c++)
-            ibz_copy(&st->b[i][c], &st->b[i - 1][c]);
-    for (int c = 0; c < 4; c++)
-        ibz_copy(&st->b[to][c], &tmp[c]);
-    ibz_vec_4_finalize(&tmp);
-    /* simplest: recompute G. Could be optimized to permutation update. */
-    ml2_recompute_gram(st);
+        ibz_swap(&st->b[a][c], &st->b[b][c]);
+    ibz_swap(&st->G[a][a], &st->G[b][b]);
+    for (int h = 0; h < st->d; h++) {
+        if (h != a && h != b)
+            ibz_swap(SYM_LOWER(st->G, a, h), SYM_LOWER(st->G, b, h));
+    }
 }
 
 /* ========== ML2 main loop (paper Algorithm 13, 0-indexed) ==========
@@ -303,7 +277,7 @@ ml2_insert_before(ml2_state_t *st, int from, int to)
  *   kappa_prime = kappa
  *   while kappa >= zeta + 1 && delta_bar * r[kappa-1][kappa-1] >= s[kappa-1] : kappa--
  *   copy mu, r row from kappa_prime into kappa, r[kappa][kappa] = s[kappa]
- *   insert b[kappa_prime] before b[kappa], rebuild G
+ *   insert b[kappa_prime] before b[kappa], permuting G as well
  *   if b[kappa] is zero: zeta++
  *   kappa = max(zeta + 1, kappa + 1)
  */
@@ -332,12 +306,12 @@ ml2_main_loop(ml2_state_t *st)
     while (kappa < st->d) {
         outer_iter++;
         if (outer_iter > OUTER_MAX) {
-            st->aborted = 1;
+            st->failure = -1;
             break;
         }
 
         ml2_lazy_size_reduce(st, kappa);
-        if (st->aborted)
+        if (st->failure)
             break;
 
         int kappa_prime = kappa;
@@ -354,18 +328,16 @@ ml2_main_loop(ml2_state_t *st)
                 dpe_set(st->r[kappa][i], st->r[kappa_prime][i]);
             }
             dpe_set(st->r[kappa][kappa], st->s[kappa]);
-            ml2_insert_before(st, kappa_prime, kappa);
+            for (int h = kappa_prime; h > kappa; h--)
+                ml2_swap_generators(st, h, h - 1);
         }
 
         if (ibz_vec_4_is_zero(&st->b[kappa])) {
             /* paper invariant: zero vectors accumulate at positions 0..zeta-1.
              * Output is b[zeta..d-1]. Swap the just-detected zero into b[zeta]
              * and recompute G so CFA's j range (zeta+1..kappa-1) skips it. */
-            if (kappa != st->zeta) {
-                for (int c = 0; c < 4; c++)
-                    ibz_swap(&st->b[kappa][c], &st->b[st->zeta][c]);
-                ml2_recompute_gram(st);
-            }
+            if (kappa != st->zeta)
+                ml2_swap_generators(st, kappa, st->zeta);
             st->zeta++;
             /* Insertion of a dependent generator can expose a new first
              * active vector.  Restart its factorization from an exact,
@@ -404,15 +376,9 @@ ml2_positive_sum_bound(int x_bits, int y_bits)
     return (x_bits > y_bits ? x_bits : y_bits) + 1;
 }
 
-/* Lemma 8 bounds every exact ML2 integer by max_i ||b_i||_p^2.  Bound each
- * initial diagonal Gram entry coordinate-by-coordinate, so a large p is
- * charged only to coordinates 2 and 3:
- *
- *   b0^2 + b1^2 + p*(b2^2 + b3^2).
- *
- * This is both rigorous before any fixed-width multiplication takes place
- * and substantially tighter than adding bits(p) to twice the largest of all
- * four coordinates.  Permuting generators cannot change the bound. */
+/* Section 4 reserves 512 times the largest initial squared norm for
+ * exact ML2 intermediates. Bound each weighted coordinate before forming the
+ * initial Gram matrix. Near the boundary use the exact diagonal alone. */
 static int
 ml2_input_fits_precision(const ibz_vec_4_t *input,
                          int d,
@@ -430,8 +396,19 @@ ml2_input_fits_precision(const ibz_vec_4_t *input,
                 term_bound += p_bits;
             norm_bound = ml2_positive_sum_bound(norm_bound, term_bound);
         }
-        if (norm_bound > IBZ_BITS - 1)
-            return 0;
+        if (norm_bound <= IBZ_BITS - 1 - 9)
+            continue;
+
+        ibz_t norm, term;
+        ibz_set(&norm, 0);
+        for (int c = 0; c < 4; c++) {
+            const ibz_t *value = &input[i][c];
+            if (!ibz_mul_checked(&term, value, value) ||
+                (c >= 2 && alg != NULL && !ibz_mul_checked(&term, &term, &alg->p)) ||
+                !ibz_add_checked(&norm, &norm, &term) ||
+                ibz_bitsize(&norm) > IBZ_BITS - 1 - 9)
+                return 0;
+        }
     }
     return 1;
 }
@@ -466,37 +443,23 @@ quat_ml2(ibz_vec_4_t *output,
     ml2_partition_initial_zeros(&st);
     ml2_recompute_gram(&st);
 
-    ml2_main_loop(&st);
-
-    int rho;
-    int n;
-    if (st.aborted) {
-        /* Signal to caller: oscillation/iter-cap. Return -1 so caller can
-         * fallback to HNF (or another rank-preserving reducer). The partial
-         * LLL state has no guarantee that the first 4 vectors are linearly
-         * independent, and the input generators are only a sublattice basis
-         * (not the union lattice), so neither is safe to return blindly. */
+    const int rounding = fegetround();
+    if (rounding < 0 || (rounding != FE_TONEAREST && fesetround(FE_TONEAREST))) {
         ml2_state_finalize(&st);
-        (void)output;
-        (void)out_capacity;
         return -1;
     }
-    /* Normal path: in-place zero handling kept b[zeta..d-1] nonzero. */
-    int rho_nz = 0;
-    for (int i = st.zeta; i < d; i++) {
-        if (!ibz_vec_4_is_zero(&st.b[i])) {
-            if (rho_nz != i - (int)st.zeta) {
-                for (int c = 0; c < 4; c++)
-                    ibz_swap(&st.b[st.zeta + rho_nz][c], &st.b[i][c]);
-            }
-            rho_nz++;
-        }
+    ml2_main_loop(&st);
+    if (rounding != FE_TONEAREST && fesetround(rounding))
+        st.failure = -1;
+
+    const int rho = st.d - st.zeta;
+    if (st.failure || rho > 4) {
+        ml2_state_finalize(&st);
+        return st.failure ? st.failure : -1;
     }
-    rho = rho_nz;
-    n = rho < out_capacity ? rho : out_capacity;
+    const int n = rho < out_capacity ? rho : out_capacity;
     for (int i = 0; i < n; i++)
-        for (int c = 0; c < 4; c++)
-            ibz_copy(&output[i][c], &st.b[st.zeta + i][c]);
+        ibz_vec_4_copy(&output[i], &st.b[st.zeta + i]);
 
     ml2_state_finalize(&st);
     return rho;

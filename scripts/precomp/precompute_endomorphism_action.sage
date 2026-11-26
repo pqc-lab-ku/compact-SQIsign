@@ -7,13 +7,14 @@ if not require_version(10, 0, print_message=True):
 
 ################################################################
 
-from parameters import p, f
+from parameters import p, f, generation_seed
+import os
 from torsion_basis import even_torsion_basis_E0
 
 ################################################################
 
 from sage.groups.generic import order_from_multiple
-pari.allocatemem(1 << 34)  # 16G
+pari.allocatemem(1 << 24, 1 << 31)
 
 if p % 4 != 3:
     raise NotImplementedError('requires p ≡ 3 (mod 4)')
@@ -24,6 +25,7 @@ Fp2.<i> = GF((p,2), modulus=[1,0,1])
 sqrtm1 = min(Fp2(-1).sqrt(all=True))
 
 def compute(q, mat, idl, iso1q):
+    set_random_seed(generation_seed + q)
     print(f'\x1b[33m{q = }\x1b[0m')
     E0 = EllipticCurve(Fp2, [1,0])
     E0.set_order((p+1)^2)
@@ -209,14 +211,14 @@ assert todo[0][0] == 1
 data[0] = compute(*todo[0])  # compute this first; we need it for the others
 print(f'[\x1b[32m+\x1b[0m] finished precomputation for \x1b[36mq = {todo[0][0]}\x1b[0m.')
 
-####XXX
-##for idx,inp in enumerate(todo[1:],1):
-##    data[idx] = compute(*inp)
-##    print(f'[\x1b[32m+\x1b[0m] finished precomputation for \x1b[36mq = {inp[0]}\x1b[0m.')
-##todo = []
-####XXX
-
-for (inp,_),res in parallel(8)(compute)(todo[1:]):
+workers = int(os.environ.get('SQISIGN_PRECOMP_JOBS', '2'))
+if workers < 1:
+    raise ValueError('SQISIGN_PRECOMP_JOBS must be positive')
+if workers == 1:
+    computed = (((inp, {}), compute(*inp)) for inp in todo[1:])
+else:
+    computed = parallel(workers)(compute)(todo[1:])
+for (inp,_),res in computed:
     q,_,_,_ = inp
     idx, = (i for i,(qq,_,_,_) in enumerate(todo) if qq == q)
     assert data[idx] is None

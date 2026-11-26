@@ -23,13 +23,13 @@
  * @{
  */
 
-#define DELTABAR 0.995
-#define DELTA_NUM 99
-#define DELTA_DENOM 100
+#define DELTABAR 0x1.cp-1 /* 7/8 */
+#define DELTA_NUM 43
+#define DELTA_DENOM 50
 
-#define ETABAR 0.505
+#define ETABAR 0x1.0cccccccccccdp-1 /* RN((RN(0.55) + 1/2)/2) */
 #define EPSILON_NUM 1
-#define EPSILON_DENOM 100
+#define EPSILON_DENOM 20
 
 #define PREC 64
 /**

@@ -1,18 +1,19 @@
 # compact-SQIsign
 
-A fixed-precision C implementation of SQIsign with the algorithms in the paper
-"Compact Quaternion Algorithms for SQIsign".  This branch uses the revised
-worst-case magnitude bounds `{1665, 2521, 3319}` bits at NIST levels I / III /
-V.  These bounds supersede the earlier conservative `{1830, 2752, 3611}`
-figures for this implementation profile.  Since `ibz_t` is a signed
-two's-complement type, one sign bit is reserved before rounding to complete
-64-bit limbs, giving `{27, 40, 52}` limbs instead of the upstream
-`{110, 168, 222}` limbs
-(https://github.com/munsanwon2/SQIsign-Fixed-Precision).
+A fixed-precision C implementation of SQIsign with the algorithms in
+“Compact Quaternion Algorithms for SQIsign.” The `new-parameter` branch uses
+the Round-2 outer scheme with new primes and the Section 4 precision profile.
 
-The `IBZ_LIMBS_lvl{1,3,5}` defaults in
-`src/quaternion/ref/generic/include/intbig.h` are already set to
-`{27, 40, 52}`.
+| Level | Prime | Security bits | Sign magnitude bits | Signed 64-bit limbs |
+| --- | --- | ---: | ---: | ---: |
+| I | `3 * 2^324 - 1` | 128 | 2169 | 34 |
+| III | `27 * 2^500 - 1` | 192 | 3334 | 53 |
+| V | `17 * 2^664 - 1` | 256 | 4395 | 69 |
+
+See the [implementation](docs/compact-section4-implementation.md) for parameter
+manifests, encoding and regeneration, and the
+[precision ledger](docs/compact-section4-precision.md) for the bounds and their
+conditions.
 
 ## Requirements
 
@@ -41,7 +42,7 @@ cmake --build build -j$(nproc)
 | --- | --- |
 | `ref` | plain reference build (portable C) |
 | `opt` | identical to `ref` in this fork |
-| `broadwell` | AVX2/BMI2 path for the finite-field arithmetic; default for the bench results below |
+| `broadwell` | BMI2/ADX path for the finite-field arithmetic; default for the bench results below |
 
 `CMAKE_BUILD_TYPE=Release` strips assertions (`-DNDEBUG`) and is required for
 representative timing.
@@ -120,8 +121,7 @@ Pre-built results from the earlier 29/44/57-limb profile vs. the KLKL25 baseline
 [`bench-results/`](bench-results/). The methodology and machine spec used to
 produce them are documented in
 [`bench-results/README.md`](bench-results/README.md). What follows is the
-original procedure used to produce those archived numbers. The current
-27/40/52-limb defaults require a fresh run for directly comparable timings.
+original procedure used to produce those archived numbers. The current Section 4 profile requires a fresh run for directly comparable timings.
 
 ### Machine used for the published numbers
 
@@ -135,9 +135,9 @@ original procedure used to produce those archived numbers. The current
 
 ### Step 1. Build both implementations
 
-`Ours` is this repository, currently using `{27, 40, 52}` signed limbs. The
-command below builds the current profile; it does not reproduce the archived
-29/44/57-limb timings byte-for-byte:
+`Ours` is this repository. The command below builds the current Section 4
+profile with `{34, 53, 69}` signed limbs. The archived timings used the
+29/44/57-limb profile and the previous primes.
 
 ```bash
 # in this repo

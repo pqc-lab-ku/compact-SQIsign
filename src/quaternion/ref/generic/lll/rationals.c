@@ -106,6 +106,7 @@ ibq_add(ibq_t *sum, const ibq_t *a, const ibq_t *b)
     ibz_mul(&prod, &((*b)[0]), &((*a)[1]));
     ibz_add(&((*sum)[0]), &add, &prod);
     ibz_mul(&((*sum)[1]), &((*a)[1]), &((*b)[1]));
+    ibq_reduce(sum);
     ibz_finalize(&add);
     ibz_finalize(&prod);
 }
@@ -145,6 +146,7 @@ ibq_mul(ibq_t *prod, const ibq_t *a, const ibq_t *b)
 {
     ibz_mul(&((*prod)[0]), &((*a)[0]), &((*b)[0]));
     ibz_mul(&((*prod)[1]), &((*a)[1]), &((*b)[1]));
+    ibq_reduce(prod);
 }
 
 int

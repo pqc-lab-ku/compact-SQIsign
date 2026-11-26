@@ -6,6 +6,45 @@
 #include <rng.h>
 #include <bench_test_arguments.h>
 
+static bool
+fp_test_section4_encoding(void)
+{
+    /* Exact padded little-endian encodings for p and p-1. These values
+     * are independent of the Montgomery constants and field radix. */
+    const unsigned exponent = FP_ENCODED_BYTES == 48 ? 324 : FP_ENCODED_BYTES == 64 ? 500 : 664;
+    const unsigned cofactor = FP_ENCODED_BYTES == 48 ? 3 : FP_ENCODED_BYTES == 64 ? 27 : 17;
+    const unsigned top = (cofactor << (exponent % 8)) - 1;
+    uint8_t modulus[FP_ENCODED_BYTES] = { 0 }, expected[FP_ENCODED_BYTES], bytes[FP_ENCODED_BYTES];
+    memset(modulus, 0xff, exponent / 8);
+    modulus[exponent / 8] = (uint8_t)top;
+    modulus[exponent / 8 + 1] = (uint8_t)(top >> 8);
+    memcpy(expected, modulus, sizeof(expected));
+    expected[0]--;
+
+    fp_t value, result;
+    if (fp_decode(&value, modulus) || !fp_decode(&value, expected))
+        return false;
+    fp_encode(bytes, &value);
+    if (memcmp(bytes, expected, sizeof(bytes)) != 0)
+        return false;
+    fp_sqr(&result, &value);
+    if (!fp_is_equal(&result, (const fp_t *)&ONE))
+        return false;
+
+    fp_decode_reduce(&result, modulus, sizeof(modulus));
+    if (!fp_is_zero(&result))
+        return false;
+    fp_set_small(&value, UINT32_MAX);
+    fp_mul(&result, &value, &value);
+    fp_encode(bytes, &result);
+    static const uint8_t square[FP_ENCODED_BYTES] = { 1, 0, 0, 0, 0xfe, 0xff, 0xff, 0xff };
+    if (memcmp(bytes, square, sizeof(bytes)) != 0)
+        return false;
+
+    bytes[sizeof(bytes) - 1] = 0x80;
+    return fp_decode(&result, bytes) == 0;
+}
+
 bool
 fp_test(int iterations)
 { // Tests for the field arithmetic
@@ -456,5 +495,9 @@ main(int argc, char *argv[])
 
     randombytes_init((unsigned char *)seed, NULL, 256);
 
+    if (!fp_test_section4_encoding()) {
+        fprintf(stderr, "Section 4 field encoding or known-value arithmetic failed\n");
+        return 1;
+    }
     return !fp_test(iterations);
 }

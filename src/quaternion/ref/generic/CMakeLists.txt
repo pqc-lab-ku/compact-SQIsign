@@ -23,6 +23,20 @@ set(SOURCE_FILES_QUATERNION_GENERIC_REF
     dpe.c
 )
 
+# L2 and ML2 require individual binary64 operations, including on i686 and
+# when a parent build requests fast math. Keep the same model for tests.
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-fno-fast-math -ffp-contract=off -frounding-math)
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        add_compile_options(-fexcess-precision=standard)
+    endif()
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86|x86_64|AMD64)$")
+        add_compile_options(-msse2 -mfpmath=sse)
+    endif()
+elseif(MSVC)
+    add_compile_options(/fp:strict)
+endif()
+
 # Build separate libraries for each security level with appropriate SQISIGN_VARIANT
 FOREACH(SVARIANT ${SVARIANT_S})
     string(TOUPPER ${SVARIANT} SVARIANT_UPPER)

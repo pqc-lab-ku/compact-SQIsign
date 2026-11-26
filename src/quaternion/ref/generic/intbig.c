@@ -615,14 +615,9 @@ ibz_abs(ibz_t *abs, const ibz_t *a)
     ibz_abs_unsigned(abs, a);
 }
 
-// Addition
-void
-ibz_add(ibz_t *sum, const ibz_t *a, const ibz_t *b)
+static void
+ibz_add_raw(ibz_t *sum, const ibz_t *a, const ibz_t *b)
 {
-#if defined(SQISIGN_INTBIG_OVERFLOW_CHECK)
-    int a_negative = ibz_is_negative(a);
-    int b_negative = ibz_is_negative(b);
-#endif
     uint64_t carry = 0;
     for (int i = 0; i < IBZ_LIMBS; i++) {
         uint64_t tmp = (*a)[i] + carry;
@@ -630,20 +625,11 @@ ibz_add(ibz_t *sum, const ibz_t *a, const ibz_t *b)
         (*sum)[i] = tmp + (*b)[i];
         carry += ((*sum)[i] < tmp) ? 1 : 0;
     }
-#if defined(SQISIGN_INTBIG_OVERFLOW_CHECK)
-    if (a_negative == b_negative && ibz_is_negative(sum) != a_negative)
-        ibz_overflow_abort("addition");
-#endif
 }
 
-// Subtraction
-void
-ibz_sub(ibz_t *diff, const ibz_t *a, const ibz_t *b)
+static void
+ibz_sub_raw(ibz_t *diff, const ibz_t *a, const ibz_t *b)
 {
-#if defined(SQISIGN_INTBIG_OVERFLOW_CHECK)
-    int a_negative = ibz_is_negative(a);
-    int b_negative = ibz_is_negative(b);
-#endif
     uint64_t borrow = 0;
     for (int i = 0; i < IBZ_LIMBS; i++) {
         uint64_t tmp = (*a)[i] - borrow;
@@ -652,9 +638,49 @@ ibz_sub(ibz_t *diff, const ibz_t *a, const ibz_t *b)
         borrow += (tmp2 > tmp) ? 1 : 0;
         (*diff)[i] = tmp2;
     }
+}
+
+int
+ibz_add_checked(ibz_t *sum, const ibz_t *a, const ibz_t *b)
+{
+    ibz_t candidate;
+    ibz_add_raw(&candidate, a, b);
+    if (ibz_is_negative(a) == ibz_is_negative(b) && ibz_is_negative(&candidate) != ibz_is_negative(a))
+        return 0;
+    ibz_copy(sum, &candidate);
+    return 1;
+}
+
+int
+ibz_sub_checked(ibz_t *diff, const ibz_t *a, const ibz_t *b)
+{
+    ibz_t candidate;
+    ibz_sub_raw(&candidate, a, b);
+    if (ibz_is_negative(a) != ibz_is_negative(b) && ibz_is_negative(&candidate) != ibz_is_negative(a))
+        return 0;
+    ibz_copy(diff, &candidate);
+    return 1;
+}
+
+void
+ibz_add(ibz_t *sum, const ibz_t *a, const ibz_t *b)
+{
 #if defined(SQISIGN_INTBIG_OVERFLOW_CHECK)
-    if (a_negative != b_negative && ibz_is_negative(diff) != a_negative)
+    if (!ibz_add_checked(sum, a, b))
+        ibz_overflow_abort("addition");
+#else
+    ibz_add_raw(sum, a, b);
+#endif
+}
+
+void
+ibz_sub(ibz_t *diff, const ibz_t *a, const ibz_t *b)
+{
+#if defined(SQISIGN_INTBIG_OVERFLOW_CHECK)
+    if (!ibz_sub_checked(diff, a, b))
         ibz_overflow_abort("subtraction");
+#else
+    ibz_sub_raw(diff, a, b);
 #endif
 }
 
@@ -797,8 +823,8 @@ ibz_sub(ibz_t *diff, const ibz_t *a, const ibz_t *b)
 //     }
 // }
 
-void
-ibz_mul(ibz_t *prod, const ibz_t *a, const ibz_t *b)
+static int
+ibz_mul_internal(ibz_t *prod, const ibz_t *a, const ibz_t *b, int checked)
 {
     // alias-safe (handles prod==a or prod==b)
     ibz_t a_in, b_in;
@@ -826,8 +852,7 @@ ibz_mul(ibz_t *prod, const ibz_t *a, const ibz_t *b)
     uint64_t temp_result[2 * IBZ_LIMBS];
     ibz_mul_unsigned_wide(temp_result, aa, a_size, bb, b_size);
 
-#if defined(SQISIGN_INTBIG_OVERFLOW_CHECK)
-    {
+    if (checked) {
         int overflow = 0;
         for (int i = IBZ_LIMBS; i < 2 * IBZ_LIMBS; i++)
             overflow |= temp_result[i] != 0;
@@ -842,9 +867,8 @@ ibz_mul(ibz_t *prod, const ibz_t *a, const ibz_t *b)
         }
 
         if (overflow)
-            ibz_overflow_abort("multiplication");
+            return 0;
     }
-#endif
 
     // write low limbs
     for (int i = 0; i < IBZ_LIMBS; i++) {
@@ -855,6 +879,24 @@ ibz_mul(ibz_t *prod, const ibz_t *a, const ibz_t *b)
     if (neg && !ibz_is_zero(prod)) {
         ibz_neg_raw(prod, prod);
     }
+    return 1;
+}
+
+int
+ibz_mul_checked(ibz_t *prod, const ibz_t *a, const ibz_t *b)
+{
+    return ibz_mul_internal(prod, a, b, 1);
+}
+
+void
+ibz_mul(ibz_t *prod, const ibz_t *a, const ibz_t *b)
+{
+#if defined(SQISIGN_INTBIG_OVERFLOW_CHECK)
+    if (!ibz_mul_checked(prod, a, b))
+        ibz_overflow_abort("multiplication");
+#else
+    (void)ibz_mul_internal(prod, a, b, 0);
+#endif
 }
 
 // void

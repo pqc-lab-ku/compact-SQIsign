@@ -8,8 +8,7 @@ negl = 2**-64
 
 ################################################################
 
-logp = ceil(log(p, 2))
-loglogp = ceil(log(logp,2))
+logp = p.bit_length()
 tors2val = (p+1).valuation(2)
 
 defs = dict()

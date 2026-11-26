@@ -4,8 +4,9 @@ set -euo pipefail
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build_dir=${1:-"${repo_root}/build"}
-output_dir=${2:-"${repo_root}/KAT/compact-v1"}
+output_dir=${2:-"${repo_root}/KAT/compact-section4"}
 vectors=${KAT_VECTORS:-1}
+verify_only=${KAT_VERIFY_ONLY:-1}
 
 case ${build_dir} in
     /*) ;;
@@ -35,8 +36,13 @@ done
 mkdir -p "${output_dir}"
 publish_tmp_dir=$(mktemp -d "${output_dir}/.publish.XXXXXX")
 for generated_file in "${kat_tmp_dir}"/*.req "${kat_tmp_dir}"/*.rsp; do
-    install -m 0644 "${generated_file}" \
-        "${publish_tmp_dir}/$(basename -- "${generated_file}")"
+    staged_file="${publish_tmp_dir}/$(basename -- "${generated_file}")"
+    if [[ ${verify_only} == 1 && ${generated_file} == *.rsp ]]; then
+        sed '/^sk = /d' "${generated_file}" > "${staged_file}"
+        chmod 0644 "${staged_file}"
+    else
+        install -m 0644 "${generated_file}" "${staged_file}"
+    fi
 done
 for staged_file in "${publish_tmp_dir}"/*; do
     mv -f "${staged_file}" "${output_dir}/$(basename -- "${staged_file}")"

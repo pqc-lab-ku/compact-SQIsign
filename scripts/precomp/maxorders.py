@@ -12,9 +12,6 @@ from parameters import p, num_orders as num
 # - Ibukiyama, On maximal orders of division quaternion algebras with certain optimal embeddings
 # - https://ia.cr/2023/106 Lemma 10
 
-from sage.algebras.quatalg.quaternion_algebra import basis_for_quaternion_lattice
-bfql = lambda els: basis_for_quaternion_lattice(els, reverse=True)
-
 Quat1, (i,j,k) = QuaternionAlgebra(-1, -p).objgens()
 assert Quat1.discriminant() == p         # ramifies correctly
 
@@ -73,6 +70,7 @@ while len(orders) < num:
     assert I.is_integral()
     assert I.norm() % 2
     assert I.left_order() == O0
+    assert q <= 181 and I.norm()**2 < 49*p
 
     O1_ = I.right_order()
     assert O1_.unit_ideal() == elt * O1 * ~elt

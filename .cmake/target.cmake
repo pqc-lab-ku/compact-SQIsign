@@ -69,6 +69,11 @@ if (HAVE_uint128_t AND (uint128_t EQUAL 16))
     add_compile_definitions(HAVE_UINT128)
 endif()
 
+if (SQISIGN_BUILD_TYPE STREQUAL "broadwell" AND
+    (NOT UNIX OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$"))
+    message(FATAL_ERROR "Broadwell field kernels require a 64-bit x86 System V target")
+endif()
+
 if (RADIX EQUAL 32)
     if (${SQISIGN_BUILD_TYPE} MATCHES "broadwell")
         message(FATAL_ERROR "Broadwell implementation not supported in 32-bit build")

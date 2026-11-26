@@ -412,12 +412,125 @@ quat_test_lat_ball_sample_from_ball_randomized(int iterations, int bitsize)
     return (res);
 }
 
+static int direct_proposal[4];
+static int direct_draws, direct_bounds_ok;
+
+static int
+sample_scripted(ibz_t *out, const ibz_t *lower, const ibz_t *upper)
+{
+    static const int radii[] = { 3, 2, 1, 2 };
+    int i = direct_draws++;
+    if (i >= 4)
+        return 0;
+    direct_bounds_ok &= ibz_cmp_int32(lower, -radii[i]) == 0 && ibz_cmp_int32(upper, radii[i]) == 0;
+    ibz_set(out, direct_proposal[i]);
+    return 1;
+}
+
+static int
+sample_maximum(ibz_t *out, const ibz_t *lower, const ibz_t *upper)
+{
+    ibz_copy(out, upper);
+    return 1;
+}
+
+static int
+sample_failure(ibz_t *out, const ibz_t *lower, const ibz_t *upper)
+{
+    return 0;
+}
+
+static int
+quat_test_direct_ball(void)
+{
+    int failed = 0, target_count = 0, accepted_count = 0;
+    quat_alg_t alg;
+    quat_lattice_t lattice;
+    quat_alg_elem_t output;
+    ibz_t bound;
+    quat_alg_init_set_ui(&alg, 5);
+    quat_lattice_init(&lattice);
+    ibz_set(&lattice.denom, 2);
+    ibz_set(&lattice.basis[0][0], 2);
+    ibz_set(&lattice.basis[0][1], 1);
+    ibz_set(&lattice.basis[1][1], 2);
+    ibz_set(&lattice.basis[2][2], 1);
+    ibz_set(&lattice.basis[3][3], 1);
+    ibz_set(&bound, 1);
+
+    /* S=4 and Q=(4,5,5,5). Enumerate a superset of the proposal box
+     * explicitly, then check every proposal with an exact native-int oracle.
+     * The basis is injective, so each accepted element has one preimage. */
+    direct_bounds_ok = 1;
+    for (int a = -6; a <= 6; a++) {
+        for (int b = -6; b <= 6; b++) {
+            for (int c = -6; c <= 6; c++) {
+                for (int d = -6; d <= 6; d++) {
+                    const int coord[4] = { 2*a + b, 2*b, c, d };
+                    int nrd = coord[0]*coord[0] + coord[1]*coord[1] + 5*(c*c + d*d);
+                    int eligible = nrd <= 4;
+                    int in_box = abs(a) <= 3 && abs(b) <= 2 && abs(c) <= 1 && abs(d) <= 2;
+                    target_count += eligible;
+                    if (!in_box) {
+                        failed |= eligible;
+                        continue;
+                    }
+                    direct_proposal[0] = a;
+                    direct_proposal[1] = b;
+                    direct_proposal[2] = c;
+                    direct_proposal[3] = d;
+                    direct_draws = 0;
+                    quat_alg_elem_set(&output, 9, 8, 7, 6, 5);
+                    quat_ball_status_t status = quat_lattice_sample_from_ball_direct_with_sampler(
+                        &output, &lattice, &alg, &bound, 1, sample_scripted);
+                    failed |= direct_draws != 4;
+                    if (eligible) {
+                        accepted_count += (status == QUAT_BALL_SUCCESS);
+                        failed |= status != QUAT_BALL_SUCCESS || ibz_cmp_int32(&output.denom, 2) != 0;
+                        for (int i = 0; i < 4; i++)
+                            failed |= ibz_cmp_int32(&output.coord[i], coord[i]) != 0;
+                    } else {
+                        failed |= status != QUAT_BALL_EXHAUSTED || ibz_cmp_int32(&output.denom, 9) != 0;
+                    }
+                }
+            }
+        }
+    }
+    failed |= !direct_bounds_ok || target_count != 3 || target_count != accepted_count;
+
+    quat_alg_elem_set(&output, 9, 8, 7, 6, 5);
+    failed |= quat_lattice_sample_from_ball_direct_with_sampler(&output, &lattice, &alg, &bound, 1, sample_failure) !=
+              QUAT_BALL_RNG_FAILURE;
+    failed |= ibz_cmp_int32(&output.denom, 9) != 0 || ibz_cmp_int32(&output.coord[0], 8) != 0;
+
+    ibz_mat_4x4_zero(&lattice.basis);
+    for (int i = 0; i < 4; i++)
+        ibz_set(&lattice.basis[i][i], 16);
+    failed |= quat_lattice_sample_from_ball_direct_with_sampler(&output, &lattice, &alg, &bound, 1, sample_failure) !=
+              QUAT_BALL_SUCCESS;
+    failed |= !quat_alg_elem_is_zero(&output);
+
+    /* The all-max proposal has norm above signed capacity, while the box
+     * construction fits. Screening must reject it before squaring. */
+    ibz_mat_4x4_identity(&lattice.basis);
+    ibz_set(&lattice.denom, 1);
+    ibz_set(&alg.p, 1);
+    ibz_mul_2exp(&bound, &ibz_const_one, IBZ_BITS - 5);
+    failed |= quat_lattice_sample_from_ball_direct_with_sampler(&output, &lattice, &alg, &bound, 1, sample_maximum) !=
+              QUAT_BALL_EXHAUSTED;
+    failed |= !quat_alg_elem_is_zero(&output);
+    if (failed)
+        printf("Quaternion direct sampler support or publication check failed\n");
+    return failed;
+}
+
 // run all previous tests
 int
 quat_test_lat_ball(void)
 {
     int res = 0;
     printf("\nRunning quaternion tests for sampling lattice points of bounded norm\n");
+    res = res | quat_test_direct_ball();
     res = res | quat_test_lat_ball_large_coordinate_bound();
     res = res | quat_test_lat_ball_sample_from_ball();
     res = res | quat_test_lat_ball_sample_from_ball_randomized(100, 10);

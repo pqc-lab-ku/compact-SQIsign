@@ -154,6 +154,17 @@ ml2_test_span_matches_hnf(const char *name,
         goto cleanup;
     }
 
+    ibq_t delta, eta;
+    ibq_init(&delta);
+    ibq_init(&eta);
+    quat_lll_set_ibq_parameters(&delta, &eta);
+    if (!quat_lll_verify(&actual.basis, &delta, &eta, &alg)) {
+        printf("[%s] FAIL: exact rank-four reducedness\n", name);
+        failed = 1;
+    }
+    ibq_finalize(&delta);
+    ibq_finalize(&eta);
+
     quat_lattice_hnf(&actual);
     if (!ibz_is_one(&actual.denom) ||
         !ibz_mat_4x4_equal(&actual.basis, &expected_hnf)) {
@@ -193,8 +204,7 @@ ml2_test_weighted_dot(ibz_t *dot,
     ibz_finalize(&term);
 }
 
-/* Verify the exact two-vector consequences of ML2's configured eta=0.505 and
- * delta=0.995 under the reduced-norm bilinear form. */
+/* Test the exact Section 4 rank-two inequalities in the weighted form. */
 static int
 ml2_test_weighted_pair_is_lll(const ibz_vec_4_t basis[2],
                               const quat_alg_t *alg)
@@ -213,17 +223,17 @@ ml2_test_weighted_pair_is_lll(const ibz_vec_4_t basis[2],
     ml2_test_weighted_dot(&dot, &basis[1], &basis[0], alg);
     ibz_abs(&abs_dot, &dot);
 
-    /* 200*|<b1,b0>| <= 101*||b0||^2. */
-    ibz_set(&lhs, 200);
+    /* 20*|<b1,b0>| <= 11*||b0||^2. */
+    ibz_set(&lhs, 20);
     ibz_mul(&lhs, &lhs, &abs_dot);
-    ibz_set(&rhs, 101);
+    ibz_set(&rhs, 11);
     ibz_mul(&rhs, &rhs, &norm0);
     ok = ibz_cmp(&lhs, &rhs) <= 0;
 
-    /* ||b1||^2 >= 0.995*||b0||^2. */
-    ibz_set(&lhs, 200);
+    /* 50*||b1||^2 >= 43*||b0||^2. */
+    ibz_set(&lhs, 50);
     ibz_mul(&lhs, &lhs, &norm1);
-    ibz_set(&rhs, 199);
+    ibz_set(&rhs, 43);
     ibz_mul(&rhs, &rhs, &norm0);
     ok &= ibz_cmp(&lhs, &rhs) >= 0;
 
@@ -1587,8 +1597,8 @@ quat_test_ml2_stress(uint32_t samples)
     return failed;
 }
 
-/* The compact O*x + N*O constructor reduces its relative generators modulo N
- * before ML2.  Compare its lattice with a small exact-HNF fixture, then add a
+/* The compact O*x + N*O constructor reduces order coordinates modulo N,
+ * then runs ML2 in ambient numerator coordinates.  Compare its lattice with a small exact-HNF fixture, then add a
  * very large N-multiple to x and check that the represented ideal is exactly
  * unchanged. */
 static int
@@ -1636,6 +1646,53 @@ ml2_test_ideal_construction_mod_N(void)
         printf("[ideal_mod_N] FAIL: compact lattice differs from exact HNF fixture\n");
         failed = 1;
         goto cleanup;
+    }
+
+    ibq_t delta, eta;
+    ibq_init(&delta);
+    ibq_init(&eta);
+    quat_lll_set_ibq_parameters(&delta, &eta);
+    failed |= !quat_lll_verify(&compact.lattice.basis, &delta, &eta, &alg);
+    ibq_finalize(&delta);
+    ibq_finalize(&eta);
+
+    /* Independently expand B_O^T G0 B_O and evaluate it in relative
+     * coordinates. Compare the two metrics after cross-multiplying their
+     * squared denominators. This fixture is deliberately small. */
+    int32_t ambient[4][4], relative[4][4], order_gram[4][4];
+    for (int i = 0; i < 4; i++) {
+        quat_alg_elem_t column;
+        ibz_vec_4_t coordinate;
+        ibz_copy(&column.denom, &compact.lattice.denom);
+        for (int k = 0; k < 4; k++) {
+            ibz_copy(&column.coord[k], &compact.lattice.basis[k][i]);
+            ambient[i][k] = ibz_get(&column.coord[k]);
+        }
+        if (!quat_lattice_contains(&coordinate, &order, &column)) {
+            failed = 1;
+            goto cleanup;
+        }
+        for (int k = 0; k < 4; k++)
+            relative[i][k] = ibz_get(&coordinate[k]);
+    }
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            order_gram[i][j] = 0;
+            for (int k = 0; k < 4; k++)
+                order_gram[i][j] += ibz_get(&order.basis[k][i]) * ibz_get(&order.basis[k][j]) * (k < 2 ? 1 : 367);
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            int64_t direct = 0, pullback = 0;
+            for (int k = 0; k < 4; k++) {
+                direct += ambient[i][k] * ambient[j][k] * (k < 2 ? 1 : 367);
+                for (int m = 0; m < 4; m++)
+                    pullback += relative[i][k] * order_gram[k][m] * relative[j][m];
+            }
+            const int32_t r = ibz_get(&compact.lattice.denom);
+            failed |= direct * 4 != pullback * r * r;
+        }
     }
 
     for (int i = 0; i < 4; i++)
@@ -1699,12 +1756,65 @@ ml2_test_dpe_zero_arithmetic(void)
     return failed;
 }
 
+static int
+ml2_test_dpe_rounding(void)
+{
+    static const struct {
+        uint64_t input, expected;
+    } cases[] = {
+        { UINT64_C(0x1fffffffffffff), UINT64_C(0x1fffffffffffff) },
+        { UINT64_C(0x20000000000001), UINT64_C(0x20000000000000) },
+        { UINT64_C(0x20000000000003), UINT64_C(0x20000000000004) },
+        { UINT64_C(0x3fffffffffffff), UINT64_C(0x40000000000000) },
+    };
+    int failed = 0;
+    dpe_t input, result;
+    ibz_t value, expected, actual;
+    for (int negative = 0; negative <= 1; negative++) {
+        for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+            ibz_set_u64(&value, cases[i].input);
+            ibz_set_u64(&expected, cases[i].expected);
+            if (negative) {
+                ibz_neg(&value, &value);
+                ibz_neg(&expected, &expected);
+            }
+            dpe_set_z(input, &value);
+            failed |= !dpe_get_z(&actual, input) || ibz_cmp(&actual, &expected) != 0;
+        }
+    }
+
+    /* Half an ulp plus a low sticky bit at a native-double overflow scale. */
+    ibz_t shift;
+    ibz_mul_2exp(&value, &ibz_const_one, 1300);
+    ibz_mul_2exp(&shift, &ibz_const_one, 1247);
+    ibz_add(&value, &value, &shift);
+    ibz_add(&value, &value, &ibz_const_one);
+    ibz_add(&expected, &value, &shift);
+    ibz_sub(&expected, &expected, &ibz_const_one);
+    dpe_set_z(input, &value);
+    failed |= !dpe_get_z(&actual, input) || ibz_cmp(&actual, &expected) != 0;
+
+    dpe_set_d(input, -2.5);
+    failed |= !dpe_get_z(&actual, input) || ibz_cmp_int32(&actual, -2) != 0;
+    dpe_set_d(input, 3.5);
+    failed |= !dpe_get_z(&actual, input) || ibz_cmp_int32(&actual, 4) != 0;
+    dpe_set_d(input, 1.0);
+    dpe_set_d(result, 0x1.8p-54);
+    dpe_sub(result, input, result);
+    failed |= dpe_cmp_d(result, 0x1.fffffffffffffp-1) != 0;
+
+    if (failed)
+        printf("[dpe_rounding] FAIL: binary64 or Babai nearest-even rounding\n");
+    return failed;
+}
+
 int
 quat_test_ml2_correctness(void)
 {
     int failed = 0;
     printf("\nRunning ML2 exact-span and failure-publication tests\n");
     failed |= ml2_test_dpe_zero_arithmetic();
+    failed |= ml2_test_dpe_rounding();
     failed |= ml2_test_weighted_gram_and_precision();
     failed |= ml2_test_zero_and_dependent_dimension(4);
     failed |= ml2_test_zero_and_dependent_dimension(5);

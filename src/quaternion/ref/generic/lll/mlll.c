@@ -81,8 +81,8 @@ mlll_weight_bound(int bound, const quat_alg_t *alg)
  * source evaluation order.  In particular, p is charged only when one of the
  * coordinate-2/3 products is nonzero, avoiding rejection of large purely
  * unweighted coordinates. */
-static int
-mlll_quaternion_product_fits(const ibz_vec_4_t *left,
+int
+quat_alg_coord_mul_fits(const ibz_vec_4_t *left,
                              const ibz_vec_4_t *right,
                              const quat_alg_t *alg)
 {
@@ -149,7 +149,7 @@ mlll_lattice_mul_products_fit(const quat_lattice_t *lat1,
             ibz_vec_4_init(&right);
             for (int row = 0; row < 4; row++)
                 ibz_copy(&right[row], &lat2->basis[row][right_column]);
-            fits = mlll_quaternion_product_fits(&left, &right, alg);
+            fits = quat_alg_coord_mul_fits(&left, &right, alg);
             ibz_vec_4_finalize(&right);
             if (!fits) {
                 ibz_vec_4_finalize(&left);

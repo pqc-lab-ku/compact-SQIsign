@@ -1,8 +1,7 @@
 # Known-answer test sets
 
-This directory keeps two KAT generations separate because the fixed-precision
-Compact-SQIsign key-generation path is intentionally not bit-for-bit identical
-to the original GMP implementation.
+This directory keeps the original and compact KAT generations with their
+parameter and transcript provenance.
 
 ## `legacy-nist-v2`
 
@@ -39,24 +38,36 @@ current implementation.
 | lvl3 | `cce2e6a0e6aff1179eba6b8b5cb1b096e751f9aafdf8934a2df857164a902202` | `46a98461d5a8160eb3d36309d8df61c68a2309ab50ebcc3a461e3ccc1ee53497` |
 | lvl5 | `cce2e6a0e6aff1179eba6b8b5cb1b096e751f9aafdf8934a2df857164a902202` | `28caf3ad4f4d2a4756c240e772dfeffcf2c7e46c499fbaa344ea1e73e3c540c0` |
 
-The stored-vector verification tests are disabled by default. Configure with
-`-DENABLE_KAT_TESTS=ON` and run `ctest -L regression` to enable the Compact
-fixtures. The committed set is deliberately one vector per level.
+## `compact-section4`
 
-KAT reproducibility is a regression check, not by itself a proof of scheme
-correctness.  The default suite instead exercises fixed-seed
-KeyGen/Sign/Verify/Open properties, malformed-length and tamper rejection, and
-checks the Compact ML2 lattice span against an independent exact-HNF oracle.
+This set contains vector zero at each new parameter level for the Round-2
+encoding on `new-parameter`. The response files contain the public key,
+signed message and deterministic vector seed. The generator starts the
+AES-CTR DRBG with bytes 0 through 47 and writes the per-vector seed into the
+request and response. CTest registers these fixtures in verify-only mode.
+
+| Level | Response SHA-256 |
+| --- | --- |
+| I | `b051b72b5895070e595803d84c8ceb0a7cc3f46f0e3a8a265c8d003100276161` |
+| III | `b53fddef4c588c859c4e7f98018a472c56022aa35cbb02c56faeaa34701c8ce0` |
+| V | `7c474b7ec1a7c78a64fefe34bb7db18101d42ee5a4499d4d07db2eee68630891` |
+
+The stored-vector verification tests are disabled by default. Configure with
+`-DENABLE_KAT_TESTS=ON` and run `ctest -L regression` to check the new fixtures.
+The main correctness suite also tests KeyGen/Sign/Verify/Open, tamper and
+malformed-input rejection, and exact lattice-span preservation.
 
 ## Regeneration
 
 Configure a Release signing build, build all three generators, and run:
 
 ```sh
-KAT_VECTORS=1 scripts/gen_kat_files.sh build KAT/compact-v1
+KAT_VECTORS=1 scripts/gen_kat_files.sh build-compact-release KAT/compact-section4
 ```
 
 `PQCgenKAT_sign_<level>` accepts `--vectors N` for `1 <= N <= 100` and
 `--output-dir DIR`.  Set `KAT_VECTORS=100` only for a full release-generation
 run.  The script generates every requested level in a temporary directory and
-installs files only after all generators succeed.
+installs files after all generators succeed. Published responses omit the
+secret-key field. Use `KAT_VERIFY_ONLY=0` with a scratch directory for a local
+full replay fixture.

@@ -636,10 +636,9 @@ find_uv(ibz_t *u,
 
     quat_left_ideal_t reduced_id;
     quat_left_ideal_init(&reduced_id);
-    quat_lattice_t right_order;
-    quat_lattice_init(&right_order);
-    quat_left_ideal_t conj_ideal;
-    quat_left_ideal_init(&conj_ideal);
+    quat_lattice_t alternate_orders[num_alternate_order + 1];
+    quat_left_ideal_t conjugate_connecting;
+    quat_left_ideal_init(&conjugate_connecting);
     quat_alg_elem_t delta;
     quat_alg_elem_init(&delta);
 
@@ -685,24 +684,13 @@ find_uv(ibz_t *u,
         goto cleanup;
     }
 
-    // and conj_ideal is the conjugate of reduced_id
-    // init the right order;
-    // computing the conjugate
-    if (!quat_lideal_conjugate_without_hnf(
-            &conj_ideal, &right_order, &reduced_id, Bpoo)) {
-        goto cleanup;
-    }
-
-    // computing all the other connecting ideals and reducing them
+    /* SuitableIdeals uses bar(J_t) * I', where I' is the small equivalent
+     * representative of the input and J_t connects O0 to O_t. */
     for (int i = 1; i < num_alternate_order + 1; i++) {
-        if (!quat_lideal_lideal_mul_reduced(
-                &ideal[i],
-                &gram[i],
-                &conj_ideal,
-                &ALTERNATE_CONNECTING_IDEALS[i - 1],
-                Bpoo)) {
+        if (!quat_lideal_conjugate_without_hnf(&conjugate_connecting, &alternate_orders[i - 1],
+                                              &ALTERNATE_CONNECTING_IDEALS[i - 1], Bpoo) ||
+            !quat_lideal_lideal_mul_reduced(&ideal[i], &gram[i], &conjugate_connecting, &reduced_id, Bpoo))
             goto cleanup;
-        }
         ibz_mat_4x4_copy(&reduced[i], &ideal[i].lattice.basis);
         ibz_set(&adjusted_norm[i], 1);
         ibz_mul(&adjusted_norm[i], &adjusted_norm[i], &ideal[i].lattice.denom);
@@ -845,25 +833,19 @@ find_uv(ibz_t *u,
                     if (!ibz_is_zero(&remain)) {
                         goto cleanup_workspace_fatal;
                     }
-                    ibz_mul(&delta.denom, &delta.denom, &conj_ideal.norm);
+                    if (!ibz_mul_checked(&delta.denom, &delta.denom, &reduced_id.norm))
+                        goto cleanup_workspace_fatal;
+                    quat_alg_conj(&delta, &delta);
                 }
                 if (j1 != 0) {
                     // we send back beta1 to the original ideal
-                    quat_alg_mul(beta1, &delta, beta1, Bpoo);
+                    quat_alg_mul(beta1, beta1, &delta, Bpoo);
                     quat_alg_normalize(beta1);
                 }
                 if (j2 != 0) {
                     // we send back beta2 to the original ideal
-                    quat_alg_mul(beta2, &delta, beta2, Bpoo);
+                    quat_alg_mul(beta2, beta2, &delta, Bpoo);
                     quat_alg_normalize(beta2);
-                }
-
-                // if the selected element belong to an alternate order, we conjugate it
-                if (j1 != 0) {
-                    quat_alg_conj(beta1, beta1);
-                }
-                if (j2 != 0) {
-                    quat_alg_conj(beta2, beta2);
                 }
 
 #ifndef NDEBUG
@@ -937,8 +919,7 @@ cleanup:
     ibz_finalize(&bv);
     ibz_finalize(&remain);
     ibz_finalize(&norm_d);
-    quat_lattice_finalize(&right_order);
-    quat_left_ideal_finalize(&conj_ideal);
+    quat_left_ideal_finalize(&conjugate_connecting);
     quat_left_ideal_finalize(&reduced_id);
     quat_alg_elem_finalize(&delta);
 

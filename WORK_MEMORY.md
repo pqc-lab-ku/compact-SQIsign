@@ -1,5 +1,23 @@
 # Compact SQIsign implementation memory
 
+## Section 4 parameter migration (2026-11-27, Asia/Seoul)
+
+The `new-parameter` branch starts from `8f58d40`. It uses primes
+`3 * 2^324 - 1`, `27 * 2^500 - 1` and `17 * 2^664 - 1` with 34, 53 and 69
+signed 64-bit limbs. The implementation follows the supplied Section 4 task
+brief. The ZIP `Compact_Quaternion_Algorithms_for_SQIsign (4)(2).zip` was
+referenced by the brief and was unavailable in this session.
+
+The production route uses weighted ambient ML2 construction, ordered compact
+products and the direct response sampler. Level V encodes each response
+exponent in two little-endian bytes. The `precomp` CMake target and parameter
+manifests record the reproducible Sage inputs and output digests. The
+[implementation](docs/compact-section4-implementation.md) and
+[precision ledger](docs/compact-section4-precision.md) give the current build
+and capacity details.
+
+## Previous parameter profile
+
 Last updated: 2026-08-04 (Asia/Seoul)
 
 ## Scope

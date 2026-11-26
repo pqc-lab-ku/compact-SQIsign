@@ -960,13 +960,10 @@ quat_test_lideal_right_order(void)
     ibz_set(&norm, 15);
     quat_lideal_create(&lideal, &gen, &norm, &order, &alg);
 
-    quat_lideal_right_order(&rorder, &lideal, &alg);
-    // test order is in HNF
-    res = res || !ibz_mat_4x4_is_hnf(&(rorder.basis));
-    // test order is of dimension 4 (assuming HNF)
-    for (int i = 0; i < 4; i++) {
-        res = res || ibz_is_zero(&(rorder.basis[i][i]));
-    }
+    res |= !quat_lideal_right_order(&rorder, &lideal, &alg);
+    /* A reduced basis can have zeros on the diagonal. The exact
+     * discriminant checks rank four and the maximal-order covolume. */
+    res |= !quat_order_is_maximal(&rorder, &alg);
     // test order contains 1
     quat_alg_elem_set(&test, 1, 1, 0, 0, 0);
     res = res || !quat_lattice_contains(NULL, &rorder, &test);
@@ -983,13 +980,10 @@ quat_test_lideal_right_order(void)
     ibz_set(&norm, 35);
     quat_lideal_create(&lideal, &gen, &norm, &order, &alg);
 
-    quat_lideal_right_order(&rorder, &lideal, &alg);
-    // test order is in HNF
-    res = res || !ibz_mat_4x4_is_hnf(&(rorder.basis));
-    // test order is of dimension 4 (assuming HNF)
-    for (int i = 0; i < 4; i++) {
-        res = res || ibz_is_zero(&(rorder.basis[i][i]));
-    }
+    res |= !quat_lideal_right_order(&rorder, &lideal, &alg);
+    /* A reduced basis can have zeros on the diagonal. The exact
+     * discriminant checks rank four and the maximal-order covolume. */
+    res |= !quat_order_is_maximal(&rorder, &alg);
     // test order contains 1
     quat_alg_elem_set(&test, 1, 1, 0, 0, 0);
     res = res || !quat_lattice_contains(NULL, &rorder, &test);

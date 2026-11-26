@@ -52,18 +52,17 @@ quat_lideal_lideal_mul_reduced(quat_left_ideal_t *prod,
     ibz_mat_4x4_init(&candidate_gram);
     quat_left_ideal_init(&candidate_prod);
 
-    if (!quat_lattice_mul(&candidate_prod.lattice,
-                          &(lideal1->lattice),
-                          &(lideal2->lattice),
-                          alg,
-                          (&lideal1->norm),
-                          &(lideal2->norm))) {
+    quat_lattice_t right_order;
+    if (lideal2->parent_order == NULL ||
+        !quat_lideal_right_order(&right_order, lideal1, alg) ||
+        !quat_lattice_equal(&right_order, lideal2->parent_order) ||
+        !ibz_mul_checked(&candidate_prod.norm, &lideal1->norm, &lideal2->norm) ||
+        ibz_cmp(&candidate_prod.norm, &ibz_const_zero) <= 0 ||
+        !quat_lattice_mul_mlll(&candidate_prod.lattice, &lideal1->lattice, &lideal2->lattice, alg))
         goto cleanup;
-    }
 
     candidate_prod.parent_order = lideal1->parent_order;
-    if (!quat_lideal_norm(&candidate_prod) ||
-        !quat_lideal_reduce_basis(&red, &candidate_gram, &candidate_prod, alg))
+    if (!quat_lideal_reduce_basis(&red, &candidate_gram, &candidate_prod, alg))
         goto cleanup;
     ibz_mat_4x4_copy(&candidate_prod.lattice.basis, &red);
 

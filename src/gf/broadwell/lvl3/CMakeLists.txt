@@ -1,6 +1,7 @@
 set(SOURCE_FILES_GF_SPECIFIC
-    gf65376.c
+    gf27500.c
     fp_asm.S
+    fp.c
 )
 
 include(../lvlx.cmake)

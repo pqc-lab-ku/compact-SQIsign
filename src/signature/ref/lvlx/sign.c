@@ -7,6 +7,10 @@
 #include <string.h>
 
 typedef enum {
+    SIGNATURE_STEP_RESPONSE_EXHAUSTED = -5,
+    SIGNATURE_STEP_RESPONSE_RNG_FAILURE = -4,
+    SIGNATURE_STEP_RESPONSE_PRECISION = -3,
+    SIGNATURE_STEP_RESPONSE_INVALID = -2,
     SIGNATURE_STEP_ML2_EXHAUSTED = -1,
     SIGNATURE_STEP_RETRY = 0,
     SIGNATURE_STEP_OK = 1,
@@ -73,19 +77,31 @@ compute_challenge_ideal_signature(quat_left_ideal_t *lideal_chall_two, const sig
     return 1;
 }
 
-static int
-sample_response(quat_alg_elem_t *x, const quat_lattice_t *lattice, const ibz_t *lattice_content)
+static signature_step_status_t
+sample_response(quat_alg_elem_t *out, const quat_lattice_t *lattice, const ibz_t *lattice_content)
 {
     ibz_t bound;
-    ibz_init(&bound);
     ibz_pow(&bound, &ibz_const_two, SQIsign_response_length);
     ibz_sub(&bound, &bound, &ibz_const_one);
-    ibz_mul(&bound, &bound, lattice_content);
+    if (!ibz_mul_checked(&bound, &bound, lattice_content))
+        return SIGNATURE_STEP_RESPONSE_PRECISION;
 
-    int ok = quat_lattice_sample_from_ball(x, lattice, &QUATALG_PINFTY, &bound);
-
-    ibz_finalize(&bound);
-    return ok;
+    for (unsigned trial = 0; trial < 256; trial++) {
+        quat_alg_elem_t candidate;
+        switch (quat_lattice_sample_from_ball_direct(&candidate, lattice, &QUATALG_PINFTY, &bound)) {
+        case QUAT_BALL_INVALID: return SIGNATURE_STEP_RESPONSE_INVALID;
+        case QUAT_BALL_PRECISION: return SIGNATURE_STEP_RESPONSE_PRECISION;
+        case QUAT_BALL_RNG_FAILURE: return SIGNATURE_STEP_RESPONSE_RNG_FAILURE;
+        case QUAT_BALL_EXHAUSTED: return SIGNATURE_STEP_RESPONSE_EXHAUSTED;
+        case QUAT_BALL_SUCCESS:
+            if (!quat_alg_elem_is_zero(&candidate)) {
+                quat_alg_elem_copy(out, &candidate);
+                return SIGNATURE_STEP_OK;
+            }
+            break;
+        }
+    }
+    return SIGNATURE_STEP_RESPONSE_EXHAUSTED;
 }
 
 static signature_step_status_t
@@ -127,12 +143,14 @@ compute_response_quat_element(quat_alg_elem_t *resp_quat,
     }
 
     // sampling the smallest response
-    ibz_mul(lattice_content, &lideal_chall_secret.norm, &lideal_commit->norm);
-    if (!sample_response(resp_quat, &lattice_hom_chall_to_com, lattice_content)) {
-        status = SIGNATURE_STEP_RETRY;
+    ibz_t candidate_content;
+    if (!ibz_mul_checked(&candidate_content, &lideal_chall_secret.norm, &lideal_commit->norm)) {
+        status = SIGNATURE_STEP_RESPONSE_PRECISION;
         goto cleanup;
     }
-    status = SIGNATURE_STEP_OK;
+    status = sample_response(resp_quat, &lattice_hom_chall_to_com, &candidate_content);
+    if (status == SIGNATURE_STEP_OK)
+        ibz_copy(lattice_content, &candidate_content);
 
     // Clean up
 cleanup:
@@ -147,7 +165,7 @@ static int
 compute_backtracking_signature(signature_t *sig, quat_alg_elem_t *resp_quat, ibz_t *lattice_content, ibz_t *remain)
 {
     int ok = 0;
-    uint_fast8_t backtracking = 0;
+    uint16_t backtracking = 0;
     ibz_t tmp, quotient, division_remainder;
     quat_alg_elem_t candidate_resp;
     ibz_init(&tmp);
@@ -175,7 +193,7 @@ compute_backtracking_signature(signature_t *sig, quat_alg_elem_t *resp_quat, ibz
     if (valuation < 0 || valuation > SQIsign_response_length) {
         goto cleanup;
     }
-    backtracking = (uint_fast8_t)valuation;
+    backtracking = (uint16_t)valuation;
 
     ibz_pow(&tmp, &ibz_const_two, backtracking);
     ibz_div(&quotient, &division_remainder, lattice_content, &tmp);
@@ -200,7 +218,7 @@ cleanup:
 }
 
 static signature_step_status_t
-compute_random_aux_norm_and_helpers(uint_fast8_t *out_pow_dim2_deg_resp,
+compute_random_aux_norm_and_helpers(uint16_t *out_pow_dim2_deg_resp,
                                     signature_t *sig,
                                     ibz_t *random_aux_norm,
                                     ibz_t *degree_resp_inv,
@@ -210,8 +228,8 @@ compute_random_aux_norm_and_helpers(uint_fast8_t *out_pow_dim2_deg_resp,
                                     quat_left_ideal_t *lideal_com_resp,
                                     quat_left_ideal_t *lideal_commit)
 {
-    uint_fast8_t pow_dim2_deg_resp;
-    uint_fast8_t exp_diadic_val_full_resp;
+    uint16_t pow_dim2_deg_resp;
+    uint16_t exp_diadic_val_full_resp;
     signature_step_status_t status = SIGNATURE_STEP_RETRY;
 
     ibz_t tmp, degree_full_resp, degree_odd_resp, norm_d;
@@ -252,7 +270,7 @@ compute_random_aux_norm_and_helpers(uint_fast8_t *out_pow_dim2_deg_resp,
     if (valuation < 0 || valuation > SQIsign_response_length - sig->backtracking) {
         goto done;
     }
-    exp_diadic_val_full_resp = (uint_fast8_t)valuation;
+    exp_diadic_val_full_resp = (uint16_t)valuation;
     sig->two_resp_length = exp_diadic_val_full_resp;
 
     // removing the power of two part
@@ -646,8 +664,8 @@ protocols_sign(signature_t *sig, const public_key_t *pk, secret_key_t *sk, const
     int ret = 0;
     int reduced_order = 0; // work around false positive gcc warning
 
-    uint_fast8_t pow_dim2_deg_resp;
-    assert(SQIsign_response_length <= (intmax_t)UINT_FAST8_MAX); // otherwise we might need more bits there
+    uint16_t pow_dim2_deg_resp;
+    _Static_assert(SQIsign_response_length <= UINT16_MAX, "response exponent fits in uint16_t");
 
     ibz_t remain, lattice_content, random_aux_norm, degree_resp_inv;
     ibz_init(&remain);
@@ -713,7 +731,7 @@ protocols_sign(signature_t *sig, const public_key_t *pk, secret_key_t *sk, const
             // Clean up
             quat_left_ideal_finalize(&lideal_chall_two);
 
-            if (response_status == SIGNATURE_STEP_ML2_EXHAUSTED) {
+            if (response_status < SIGNATURE_STEP_RETRY) {
                 ret = 0;
                 goto cleanup;
             }
