@@ -23,8 +23,8 @@ part of its API contract.
 
 ## Arithmetic and caller bounds
 
-| Route | Exact intermediates and conditions | Failure handling |
-| --- | --- | --- |
+| Route | Exact intermediates and conditions |
+| --- | --- |
 | ML2 on 4, 8 or 16 generators | Require `512 * B_in` to fit before constructing the Gram. The bit bound charges `p` only to coordinates 2 and 3. Near the limit, the exact diagonal is tested by checked arithmetic. Each coefficient, vector product, Gram product and sum during lazy reduction is checked. Euclidean span-only callers use identity metric. |
 | L2 in product and intersection | Form the checked exact Gram `2*M^T*diag(1,1,p,p)*M` for each numerator basis. A common scale does not affect the reduction inequalities. Initial bases from compact ML2 use the reduced-basis estimate. On arbitrary initial bases, initial Gram and every L2 update are subject to capacity checks. |
 | L2 in EquivalentPrimeNorm and SuitableIdeals | Division by `r^2*N` gives the integral trace class Gram. All applicable norm and Gram scales remain representable when the inputs obey the reduced-basis estimate. The returned lower-triangular quadratic form has diagonal entries `norm(b_i_num)/N` and off-diagonals `2*inner(b_i_num,b_j_num)/N`. |
@@ -38,13 +38,32 @@ part of its API contract.
 | Membership, index and maximal-order checks | Each Laplace product for the determinant uses one factor from each row. If every ambient numerator vector has squared norm at most `X`, any determinant or partial sum is bounded by `24*X^2/p`. For an adjugate term one weighted row may be omitted, giving `6*X^(3/2)/sqrt(p)`. Adjugate evaluation, denominators and all minor operations are checked. Index cancels the two denominators before multiplying. The discriminant cancels the fourth power of the denominator using `4p*abs(det(M))`, avoiding a weighted Gram determinant and the eighth power. |
 | Norm and debug checks | `quat_alg_norm` computes the weighted squared numerator and denominator square directly with checks. Prime-ideal Debug checks use modular norm. Isogeny membership checks use the exact reduced basis and checked minors. Sign's response product lattice is used for checked sampling, with no determinant or HNF normalization on that route. |
 
-The check script evaluates the quantitative rows with exact integers and
-outward-rounded rational bounds. Unchecked legacy HNF arithmetic remains
-under its original route caps. The proof uses full-rank reduced input bases
-where cited, positive denominator normalization, known prime norms in the
-prime sampler and the stated ideal conditions. For general APIs the checked
-operations can report a precision failure. Successful protocol executions do
-not establish bounds for other input domains.
+`scripts/precomp/check_section4_bounds.py` evaluates the production envelopes
+using exact integers and outward-rounded rational bounds. The numbers below
+are magnitude bits before rounding storage up to a 64-bit limb.
+
+| Route | Level I | Level III | Level V |
+| --- | ---: | ---: | ---: |
+| Mixing ideal sampling | 1826 | 2799 | 3708 |
+| Equivalent-prime scalar product before cancellation | 1848 | 2821 | 3730 |
+| Secret/challenge intersection | 1353 | 2066 | 2720 |
+| Ordered response product | 1682 | 2575 | 3392 |
+| Direct response box | 1344 | 2057 | 2711 |
+| Response/auxiliary intersection | 1518 | 2325 | 3061 |
+| Response known-norm construction | 1351 | 2069 | 2723 |
+| Connecting ideal product | 997 | 1535 | 2024 |
+
+Invalid or unrepresentable L2/ML2, lattice and ideal operations fail before
+publishing a new lattice or cached norm. Predicate APIs treat invalid
+membership and unrepresentable checks as failure. The direct response sampler
+distinguishes invalid input, precision failure, RNG failure and exhaustion.
+The signing entry point propagates a fatal step as a signing failure.
+
+Unchecked legacy HNF arithmetic remains under its original route caps.
+The estimates use full-rank reduced input bases where cited, positive
+denominator normalization, known prime norms in the prime sampler and the
+stated ideal conditions. General inputs are subject to the per-operation
+capacity checks in the table.
 
 The brief corrects two local exponents to `11+16+16 = 43` and
 `9+4+16+16 = 45`. The check script compares those corrected coefficients at

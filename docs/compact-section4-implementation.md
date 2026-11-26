@@ -99,3 +99,8 @@ this command. The ordinary C build uses the committed generated data.
 ```bash
 python3 scripts/precomp/import_field_kernels.py /path/to/the-sqisign
 ```
+
+## References
+
+- The outer protocol and challenge construction follow the Round-2 structure. [SQIsign specification v2.0.1](https://sqisign.org/spec/sqisign-20250707.pdf)
+- The primes and security targets are the Round-3 choices, with the mixing prime derived from the specified bound. [SQIsign specification v3.0](https://sqisign.org/spec/sqisign-20260901.pdf)

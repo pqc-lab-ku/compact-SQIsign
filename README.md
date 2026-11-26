@@ -11,9 +11,10 @@ the Round-2 outer scheme with new primes and the Section 4 precision profile.
 | V | `17 * 2^664 - 1` | 256 | 4395 | 69 |
 
 See the [implementation](docs/compact-section4-implementation.md) for parameter
-manifests, encoding and regeneration, and the
-[precision ledger](docs/compact-section4-precision.md) for the bounds and their
-conditions.
+manifests, encoding and regeneration. The
+[precision ledger](docs/compact-section4-precision.md) records the bounds and
+their conditions. The [validation report](docs/compact-section4-validation.md)
+records the build commands and results.
 
 ## Requirements
 

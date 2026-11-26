@@ -12,9 +12,10 @@ The production route uses weighted ambient ML2 construction, ordered compact
 products and the direct response sampler. Level V encodes each response
 exponent in two little-endian bytes. The `precomp` CMake target and parameter
 manifests record the reproducible Sage inputs and output digests. The
-[implementation](docs/compact-section4-implementation.md) and
-[precision ledger](docs/compact-section4-precision.md) give the current build
-and capacity details.
+[implementation](docs/compact-section4-implementation.md),
+[precision ledger](docs/compact-section4-precision.md) and
+[validation report](docs/compact-section4-validation.md) record the build,
+capacity and test results.
 
 ## Previous parameter profile
 

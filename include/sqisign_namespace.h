@@ -67,6 +67,7 @@
 #define quat_alg_coord_mul                              SQISIGN_NAMESPACE_GENERIC(quat_alg_coord_mul)
 #define quat_alg_coord_mul_fits                         SQISIGN_NAMESPACE_GENERIC(quat_alg_coord_mul_fits)
 #define quat_alg_coord_norm                             SQISIGN_NAMESPACE_GENERIC(quat_alg_coord_norm)
+#define quat_alg_nrd_N2_divides                         SQISIGN_NAMESPACE_GENERIC(quat_alg_nrd_N2_divides)
 #define quat_alg_elem_copy                              SQISIGN_NAMESPACE_GENERIC(quat_alg_elem_copy)
 #define quat_alg_elem_copy_ibz                          SQISIGN_NAMESPACE_GENERIC(quat_alg_elem_copy_ibz)
 #define quat_alg_elem_equal                             SQISIGN_NAMESPACE_GENERIC(quat_alg_elem_equal)

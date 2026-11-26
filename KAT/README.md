@@ -44,7 +44,9 @@ This set contains vector zero at each new parameter level for the Round-2
 encoding on `new-parameter`. The response files contain the public key,
 signed message and deterministic vector seed. The generator starts the
 AES-CTR DRBG with bytes 0 through 47 and writes the per-vector seed into the
-request and response. CTest registers these fixtures in verify-only mode.
+request and response. The vectors were generated in Release/ref with checked
+integer arithmetic on GCC 14.2.0 from the Section 4 implementation in
+`ecea880`. CTest registers these fixtures in verify-only mode.
 
 | Level | Response SHA-256 |
 | --- | --- |

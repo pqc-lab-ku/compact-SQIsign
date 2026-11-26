@@ -17,7 +17,7 @@
  * Then nrd/N = Q + R/N, and (nrd/N) mod N == 0 iff N^2 | nrd.
  * Squaring residues costs at most 2*bits(N). The weighted quotient
  * and remainder sums cost at most bits(p)+bits(N)+2, including N < p. */
-static int
+int
 quat_alg_nrd_N2_divides(const quat_alg_elem_t *x, const ibz_t *N, const quat_alg_t *alg)
 {
     int result = 0;

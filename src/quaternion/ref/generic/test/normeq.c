@@ -469,17 +469,41 @@ quat_test_represent_integer(void)
     return (res);
 }
 
+static int
+quat_test_modular_norm_and_product(void)
+{
+    quat_alg_t alg;
+    quat_alg_elem_t gamma, beta;
+    ibz_t n, residue;
+    quat_alg_init_set_ui(&alg, 367);
+    ibz_set(&n, 31);
+
+    /* Independent integer evaluation gives 9176 and 138384. Both are
+     * divisible by 31 and only the second is divisible by 31 squared. */
+    quat_alg_elem_set(&gamma, 1, 0, 1, 0, 5);
+    int failed = !quat_alg_norm_mod(&residue, &gamma, &n, &alg) || !ibz_is_zero(&residue);
+    failed |= quat_alg_nrd_N2_divides(&gamma, &n, &alg) != (9176 % (31 * 31) == 0);
+    quat_alg_elem_set(&gamma, 1, 0, 5, 4, 19);
+    failed |= !quat_alg_norm_mod(&residue, &gamma, &n, &alg) || !ibz_is_zero(&residue);
+    failed |= quat_alg_nrd_N2_divides(&gamma, &n, &alg) != (138384 % (31 * 31) == 0);
+
+    /* Ordered product with negative coordinates. Use a lift by 31 in
+     * the real component and publish over an aliased left operand. */
+    quat_alg_elem_set(&gamma, 1, 31, 1, 0, 5);
+    quat_alg_elem_set(&beta, 1, 7, -8, 9, 10);
+    const int raw[4] = { 8 - 367 * 50, 7 - 367 * 45, -50, 44 };
+    failed |= !quat_alg_mul_mod(&gamma, &gamma, &beta, &n, &alg);
+    for (int i = 0; i < 4; i++)
+        failed |= ibz_cmp_int32(&gamma.coord[i], (raw[i] % 31 + 31) % 31) != 0;
+    failed |= !ibz_is_one(&gamma.denom);
+    if (failed)
+        printf("Quaternion modular norm and ordered-product checks failed\n");
+    return failed;
+}
+
 int
 quat_test_normeq(void)
 {
-
-    int res = 0;
     printf("\nRunning quaternion tests of functions for special extremal orders\n");
-
-    // res = res | quat_test_change_to_O0_basis();
-    // res = res | quat_test_order_elem_create();
-    // res = res | quat_test_sampling_random_ideal_O0_given_norm();
-    // res = res | quat_test_represent_integer();
-
-    return res;
+    return quat_test_modular_norm_and_product();
 }
