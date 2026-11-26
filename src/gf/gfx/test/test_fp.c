@@ -36,6 +36,9 @@ fp_test_section4_encoding(void)
         return false;
     fp_set_small(&value, UINT32_MAX);
     fp_mul(&result, &value, &value);
+    fp_mul_small(&value, &value, UINT32_MAX);
+    if (!fp_is_equal(&value, &result))
+        return false;
     fp_encode(bytes, &result);
     static const uint8_t square[FP_ENCODED_BYTES] = { 1, 0, 0, 0, 0xfe, 0xff, 0xff, 0xff };
     if (memcmp(bytes, square, sizeof(bytes)) != 0)

@@ -533,18 +533,19 @@ static void modone(spint *a) {
   nres(a, a);
 }
 
-// set to integer
-static void modint(int x, spint *a) {
+// set to an unsigned field digit
+static void modint(spint x, spint *a) {
   int i;
-  a[0] = (spint)x;
-  for (i = 1; i < 9; i++) {
+  a[0] = x & (((spint)1 << Radix) - 1);
+  a[1] = x >> Radix;
+  for (i = 2; i < 9; i++) {
     a[i] = 0;
   }
   nres(a, a);
 }
 
 // Modular multiplication by an integer, c=a*b mod 2p
-inline static void modmli(const spint *a, int b, spint *c) {
+inline static void modmli(const spint *a, uint32_t b, spint *c) {
   spint t[9];
   modint(b, t);
   modmul(a, t, c);
@@ -717,13 +718,13 @@ static const digit_t R2[NWORDS_FIELD] = { 0x0012f684bda1e334, 0x01425ed097b425ed
 void
 fp_set_small(fp_t *x, const digit_t val)
 {
-    modint((int)val, *x);
+    modint(val, *x);
 }
 
 void
 fp_mul_small(fp_t *x, const fp_t *a, const uint32_t val)
 {
-    modmli(*a, (int)val, *x);
+    modmli(*a, val, *x);
 }
 
 void
